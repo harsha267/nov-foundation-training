@@ -1,5 +1,5 @@
 create database lms;
-
+use lms;
 show tables;
 create table users (
     id int primary key auto_increment,
@@ -228,8 +228,208 @@ insert into learner_course (learner_id,course_id,date_of_enroll) values (2,4,'20
 insert into learner_course (learner_id,course_id,date_of_enroll) values (2,6,'2026-10-12');
 insert into learner_course (learner_id,course_id,date_of_enroll) values (2,5,'2026-01-02');
 
+insert into users (username,password,role) values ("varsha","varsha@123","learner");
+insert into contact (main_phone,main_email) values ("4362567","varsha@gmail.com");
+insert into address (city) values ("tirchy");
+insert into learner (name,user_id,contact_id,address_id) values ("varsha",5,5,3);
+
+insert into learner_course (learner_id,course_id,date_of_enroll) values (4,9,now());
+insert into learner_course (learner_id,course_id,date_of_enroll) values (4,7,now());
+
 select c.name as course,count(lc.learner_id) as 'total enrolled'
 from learner_course lc join course c
 on c.id=lc.course_id 
 group by c.name;
 
+select c.name as course ,count(l.id) as learner 
+from course c join learner_course lc on c.id=lc.course_id
+join learner l on l.id=lc.learner_id
+group by c.id,c.name
+having learner>=1
+order by learner asc
+limit 2;
+
+alter table instructor
+add column lead_id int null, add constraint fk_instructor_lead
+foreign key (lead_id) 
+references instructor (id);
+
+update instructor set lead_id = 1 where id =1 ;
+
+select i.name as Instructor, coalesce(l.name, "No Lead") as 'Lead_name'
+from instructor i  
+LEFT JOIN instructor l 
+ON l.id = i.lead_id;
+
+select l.name, count(i.id) as 'Number_of_Instrcutors'
+from instructor i 
+JOIN instructor l ON l.id = i.lead_id
+group by l.id, l.name;
+
+select i.name from instructor i
+where exists (select i.name from instructor i join course c on i.id=c.instructor_id);
+
+-- display department tht has atleast one instructor 
+select d.name
+from department d 
+where EXISTS (select 1 from department d 
+JOIN course c ON d.id = c.department_id 
+JOIN instructor i ON i.id = c.instructor_id);
+
+DELIMITER $$
+create procedure login(
+IN p_username varchar(255) , 
+IN p_password varchar(255), 
+OUT p_role varchar(255) )
+
+BEGIN
+	DECLARE v_password varchar(255);
+    DECLARE v_role varchar(255);
+    DECLARE v_isactive boolean;
+    
+	
+    select u.password, u.role, u.is_active into v_password, v_role, v_isactive
+    from users u
+    where u.username=p_username;
+    
+    -- check for validate
+    IF v_password IS NULL OR p_password <> v_password THEN  
+		SIGNAL sqlstate "45000" SET message_text="Invalid credentials"; 
+	END IF;
+    IF v_isactive = FALSE THEN
+		SIGNAL sqlstate "45000" SET message_text="User is disabled";
+	END IF;
+    SET p_role = v_role; 
+END;
+$$
+
+CALL login('harsha', 'harsha@123', @role); -- LEARNER
+select @role;
+
+CALL login('albus', 'albus@123', @role); -- INSTRUCTOR
+select @role;
+
+CALL login('dfsdgsdfsdf', 'albus@123', @role); -- Error Code: 1644. Invalid credentials
+
+CALL login('albus', 'albus123', @role); -- Error Code: 1644. Invalid credentials
+
+CALL login('rathika', 'rathika@123', @role); -- Error Code: 1644. User is disabled
+
+select * from user; 
+delete from user where id=10;
+update user SET is_active=false where id=9;
+update user SET is_active=true where id between 1 and 11 ; 
+
+
+-- Signup 
+DELIMITER $$
+create procedure learner_signup(
+IN p_username varchar(255),
+IN p_password varchar(255), 
+IN p_main_phone varchar(255),
+IN p_main_email varchar(255),
+IN p_learner_name varchar(255)
+)
+
+begin
+	declare v_user_id INT; 
+    declare v_contact_id INT; 
+    if EXISTS ( select 1 from users u where u.username = p_username) THEN
+		SIGNAL sqlstate '45000' SET message_text='Username already taken, try a new one'; 
+    end if; 
+    
+    insert into user(username,password, role, is_active) values (p_username, p_password, 'LEARNER', true); 
+    SET v_user_id = last_insert_id(); 
+    
+    insert into contact(main_phone, main_email) values (p_main_phone, p_main_email);
+    SET v_contact_id = last_insert_id(); 
+    
+    insert into learner(name,user_id,contact_id) values (p_learner_name, v_user_id, v_contact_id);
+end;
+$$
+ 
+CALL learner_signup('rathika', 'rathika@123', '556445889', 'rathika@gmail.com', 'rathika');
+ 
+CALL learner_signup('rathika', 'rathika@123', '556445889', 'rathika@gmail.com', 'rathika');
+-- Error Code: 1644. Username already taken, try a new one
+
+-- enroll
+DELIMITER $$
+create procedure enroll(
+IN p_learner_id INT,
+IN p_course_id INT,
+IN p_amount_paid double,
+IN p_coupon varchar(255))
+BEGIN
+declare v_discount double;
+declare v_fee double;
+
+-- validate learner_id
+IF NOT EXISTS (select 1 from learner where id=p_learner_id) THEN
+	SIGNAL SQLSTATE '45000' SET message_text = 'Leearner id invalid';
+END IF; 
+
+-- validate course_id
+IF NOT EXISTS (select 1 from course where id=p_course_id) THEN
+	SIGNAL SQLSTATE '45000' SET message_text = 'Course id invalid';
+END IF; 
+
+-- validate if already enrolled 
+IF EXISTS (select 1 from learner_course where learner_id = p_learner_id AND course_id = p_course_id) THEN
+	SIGNAL SQLSTATE '45000' set message_text = 'Learner already enrolled in the course'; 
+END IF; 
+
+-- compute discount given 
+select fee into v_fee
+from course 
+where id = p_course_id; 
+
+SET v_discount = v_fee - p_amount_paid; 
+
+-- insert for enroll 
+insert into learner_course(learner_id, course_id, date_of_enroll, amount_paid, coupon, discount)
+values 
+(p_learner_id, p_course_id, current_date(), p_amount_paid, p_coupon, v_discount); 
+END;
+$$
+
+CALL enroll(11, 1, 3200, 'DISCOUNT300'); 
+CALL enroll(11, 1, 3200, 'DISCOUNT300'); 
+
+CALL enroll(110, 1, 3200, 'DISCOUNT300'); 
+CALL enroll(11, 100, 3200, 'DISCOUNT300');
+
+
+-- horizontal view
+create view learner_view AS
+select l.id as 'learner_id', l.name as 'learner_name', u.username as 'username', u.is_active , 
+c.main_phone as 'contact' , c.main_email as 'email' , coalesce(a.city, "Not given") as 'City' 
+from learner l 
+LEFT JOIN users u ON l.user_id = u.id 
+LEFT JOIN contact c ON l.contact_id = c.id 
+LEFT JOIN address a ON l.address_id = a.id; 
+
+select * from learner_view; 
+
+-- vertical view
+create view active_learner_view AS
+select l.id as 'learner_id', l.name as 'learner_name', u.username as 'username', u.is_active , 
+c.main_phone as 'contact' , c.main_email as 'email' , coalesce(a.city, "Not given") as 'City' 
+from learner l 
+LEFT JOIN users u ON l.user_id = u.id 
+LEFT JOIN contact c ON l.contact_id = c.id 
+LEFT JOIN address a ON l.address_id = a.id
+where u.is_active=true;
+
+select * from active_learner_view;
+
+-- create a view of stats for courses having learners  
+create view course_learner_stats AS
+select c.name as 'course name', i.name as 'instructor name', count(l.id) as 'number_of_learners'
+from learner l 
+JOIN learner_course lc ON l.id = lc.learner_id
+JOIN course c ON lc.course_id = c.id
+JOIN instructor i ON i.id = c.instructor_id
+group by c.id,c.name, i.name;
+
+select * from course_learner_stats; 
